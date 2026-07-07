@@ -63,6 +63,37 @@ org.killbill.billing.plugin.stripe.chargeStatementDescriptor=ZZZ' \
      http://127.0.0.1:8080/1.0/kb/tenants/uploadPluginConfig/killbill-stripe
 ```
 
+## Stripe Connect
+
+The plugin can operate a tenant on top of a [Stripe Connect](https://stripe.com/docs/connect) connected account. Configure the platform's secret key as the `apiKey` and set the connected account:
+
+```
+org.killbill.billing.plugin.stripe.apiKey=sk_test_platform_key
+org.killbill.billing.plugin.stripe.stripeAccount=acct_XXX
+```
+
+All Stripe calls for that tenant (charges, refunds, customers, payment methods) are then executed as [direct charges](https://stripe.com/docs/connect/direct-charges) on the connected account via the `Stripe-Account` header. Tenants without `stripeAccount` behave exactly as before.
+
+### Application fees
+
+For connected-account tenants, a platform fee can be collected on each payment:
+
+```
+# Default fee for the tenant, as a percentage of the payment amount
+# (rounded half-up to the smallest currency unit)
+org.killbill.billing.plugin.stripe.applicationFeePercent=2.9
+```
+
+A per-payment `application_fee_amount` plugin property (in the smallest currency unit, e.g. cents) overrides the percentage:
+
+```bash
+curl ... "http://127.0.0.1:8080/1.0/kb/accounts/<ACCOUNT_ID>/payments?pluginProperty=application_fee_amount%3D123"
+```
+
+Both are ignored (with a warning for the plugin property) when no `stripeAccount` is configured, as Stripe rejects application fees outside of Connect.
+
+On refunds, pass the `refund_application_fee=true` plugin property to also refund the proportional platform fee (see the [Stripe refund API](https://stripe.com/docs/api/refunds/create#create_refund-refund_application_fee)).
+
 ## Securing API Keys
 
 By default, API keys are stored in plaintext in Kill Bill's tenant configuration. You can keep secrets out of the database by using environment variable references.

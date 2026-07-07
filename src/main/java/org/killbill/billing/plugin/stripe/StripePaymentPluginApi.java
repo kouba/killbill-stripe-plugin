@@ -760,6 +760,12 @@ public class StripePaymentPluginApi extends PluginPaymentPluginApi<StripeRespons
                                                   params.put("charge", lastChargeId);
                                                   params.put("amount", KillBillMoney.toMinorUnits(currency.toString(), amount));
 
+                                                  // Stripe Connect: give the caller control over refunding the platform fee
+                                                  final String refundApplicationFee = PluginProperties.findPluginPropertyValue("refund_application_fee", properties);
+                                                  if (refundApplicationFee != null) {
+                                                      params.put("refund_application_fee", Boolean.valueOf(refundApplicationFee));
+                                                  }
+
                                                   Refund.create(params, requestOptions);
 
                                                   return PaymentIntent.retrieve(paymentIntent, requestOptions);
@@ -773,6 +779,32 @@ public class StripePaymentPluginApi extends PluginPaymentPluginApi<StripeRespons
                                           currency,
                                           properties,
                                           context);
+    }
+
+    // Stripe Connect: application fees only apply to charges executed on a connected account.
+    // A per-payment application_fee_amount plugin property (minor units) overrides the
+    // per-tenant applicationFeePercent configuration.
+    @VisibleForTesting
+    static void addApplicationFeeAmount(final Map<String, Object> paymentIntentParams,
+                                        final StripeConfigProperties stripeConfigProperties,
+                                        final long amountMinorUnits,
+                                        final Iterable<PluginProperty> properties) {
+        final String applicationFeeAmountOverride = PluginProperties.findPluginPropertyValue("application_fee_amount", properties);
+        if (stripeConfigProperties.getStripeAccount() == null) {
+            if (applicationFeeAmountOverride != null) {
+                logger.warn("Ignoring application_fee_amount={} - no Stripe connected account configured for this tenant", applicationFeeAmountOverride);
+            }
+            return;
+        }
+
+        if (applicationFeeAmountOverride != null) {
+            paymentIntentParams.put("application_fee_amount", Long.valueOf(applicationFeeAmountOverride));
+        } else {
+            final Long applicationFeeAmount = stripeConfigProperties.computeApplicationFeeAmount(amountMinorUnits);
+            if (applicationFeeAmount != null) {
+                paymentIntentParams.put("application_fee_amount", applicationFeeAmount);
+            }
+        }
     }
 
     @VisibleForTesting
@@ -922,6 +954,11 @@ public class StripePaymentPluginApi extends PluginPaymentPluginApi<StripeRespons
                                                  final StripeConfigProperties stripeConfigProperties = stripeConfigPropertiesConfigurationHandler.getConfigurable(context.getTenantId());
                                                  paymentIntentParams.put("description", stripeConfigProperties.getChargeDescription());
                                                  paymentIntentParams.put("statement_descriptor_suffix", stripeConfigProperties.getChargeStatementDescriptor());
+
+                                                 addApplicationFeeAmount(paymentIntentParams,
+                                                                         stripeConfigProperties,
+                                                                         KillBillMoney.toMinorUnits(currency.toString(), amount),
+                                                                         properties);
 
                                                  logger.info("Creating Stripe PaymentIntent");
                                                  return PaymentIntent.create(paymentIntentParams, requestOptions);

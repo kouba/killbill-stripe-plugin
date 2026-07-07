@@ -16,6 +16,8 @@
  */
 package org.killbill.billing.plugin.stripe;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.net.Proxy.Type;
@@ -62,6 +64,8 @@ public class StripeConfigProperties {
     private final String region;
     private final String apiKey;
     private final String publicKey;
+    private final String stripeAccount;
+    private final BigDecimal applicationFeePercent;
     private final String apiBase;
     private final String proxyHost;
     private final int proxyPort;
@@ -79,6 +83,8 @@ public class StripeConfigProperties {
         this.region = region;
         this.apiKey = StripeConfigPropertyResolver.resolve(properties.getProperty(PROPERTY_PREFIX + "apiKey"));
         this.publicKey = StripeConfigPropertyResolver.resolve(properties.getProperty(PROPERTY_PREFIX + "publicKey"));
+        this.stripeAccount = Strings.emptyToNull(StripeConfigPropertyResolver.resolve(properties.getProperty(PROPERTY_PREFIX + "stripeAccount")));
+        this.applicationFeePercent = readApplicationFeePercent(properties);
         this.apiBase = properties.getProperty(PROPERTY_PREFIX + "apiBase");
         this.proxyHost = properties.getProperty(PROPERTY_PREFIX + "proxyHost");
         this.proxyPort = Integer.parseInt(properties.getProperty(PROPERTY_PREFIX + "proxyPort", "-1"));
@@ -98,6 +104,25 @@ public class StripeConfigProperties {
 
     public String getPublicKey() {
         return publicKey;
+    }
+
+    public String getStripeAccount() {
+        return stripeAccount;
+    }
+
+    public BigDecimal getApplicationFeePercent() {
+        return applicationFeePercent;
+    }
+
+    // Stripe requires application_fee_amount in the smallest currency unit, so the fee is
+    // computed on minor units and rounded half-up
+    public Long computeApplicationFeeAmount(final long amountMinorUnits) {
+        if (applicationFeePercent == null) {
+            return null;
+        }
+        return applicationFeePercent.multiply(BigDecimal.valueOf(amountMinorUnits))
+                                    .divide(BigDecimal.valueOf(100), 0, RoundingMode.HALF_UP)
+                                    .longValue();
     }
 
     public String getApiBase() {
@@ -171,6 +196,10 @@ public class StripeConfigProperties {
                                                                           .setConnectTimeout(Integer.parseInt(getConnectionTimeout()))
                                                                           .setReadTimeout(Integer.parseInt(getReadTimeout()))
                                                                           .setApiKey(getApiKey());
+        if (getStripeAccount() != null) {
+            // Stripe Connect: execute calls as direct charges on the connected account
+            requestOptionsBuilder.setStripeAccount(getStripeAccount());
+        }
         if (getProxyHost() != null && getProxyPort() != -1) {
             requestOptionsBuilder.setConnectionProxy(new Proxy(Type.HTTP, new InetSocketAddress(getProxyHost(), getProxyPort())));
         }
@@ -218,6 +247,16 @@ public class StripeConfigProperties {
         }
 
         return Period.parse(DEFAULT_PENDING_HPP_PAYMENT_WITHOUT_COMPLETION_EXPIRATION_PERIOD);
+    }
+
+    private BigDecimal readApplicationFeePercent(final Properties properties) {
+        final String value = properties.getProperty(PROPERTY_PREFIX + "applicationFeePercent");
+        if (!Strings.isNullOrEmpty(value)) {
+            try {
+                return new BigDecimal(value.trim());
+            } catch (final NumberFormatException e) { /* Ignore */ }
+        }
+        return null;
     }
 
     private boolean readCancelOn3DSAuthorizationFailure(Properties properties) {
